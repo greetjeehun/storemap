@@ -56,6 +56,12 @@
   .pin.visited { opacity: .45; }
   .dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.55); }
   .dot.visited { opacity: .4; }
+  /* AI 검수 실패로 다시 가야 하는 매장: 핀 오른쪽 위 'AI' · 작은 점은 보라 테두리 */
+  .aib { position: absolute; right: -11px; top: -9px; background: #7c3aed; color: #fff; font-size: 9px; font-weight: 800; line-height: 13px;
+    padding: 0 3px; border-radius: 6px; border: 1.5px solid #fff; pointer-events: none; }
+  .dot.ai { outline: 2px solid #7c3aed; outline-offset: 1px; }
+  .aitag { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: #7c3aed; border-radius: 4px; padding: 0 4px; margin-left: 5px; vertical-align: 1px; }
+  .rd.ai { background: #f3e8ff; color: #6d28d9; }
   .pin.visited:not(.grp)::after { content: "✓"; color: #fff; font-size: 11px; font-weight: 700; display: block; text-align: center; line-height: 13px; }
   /* 한 자리에 매장이 여러 개: 점은 검은 테두리, 핀은 숫자 */
   .dot.grp { width: 13px; height: 13px; box-shadow: 0 0 0 1.5px #222, 0 1px 3px rgba(0,0,0,.5); }
@@ -1200,7 +1206,7 @@ const CLUSTER_MIN = 60;        // 화면에 이보다 많을 때만 묶음 (적�
 const CLUSTER_CELL = 120;      // 묶는 칸 크기(px) — 이 안에 든 매장을 한 원으로 (클수록 크게 묶임)
 const LS_KEY = "storemap.visited.v1", LS_PREF = "storemap.prefs.v1", LS_USER = "storemap.user.v1",
       LS_QUEUE = "storemap.queue.v1", LS_TEAMCACHE = "storemap.team.v1", LS_MIGRATED = "storemap.migrated.v1",
-      LS_ADMIN = "storemap.admin.v1", LS_SYNCLOG = "storemap.synclog.v1",
+      LS_ADMIN = "storemap.admin.v1", LS_SYNCLOG = "storemap.synclog.v1", LS_REPORTS = "storemap.reports.v1",
       LS_AUTH = "storemap.auth.v2", LS_DEVICE = "storemap.device.v1", LS_TEAMVER = "storemap.teamver.v2";
 const IS_LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 
@@ -1210,6 +1216,7 @@ let focusId = null, sheetFromHist = false;   // 검색·방문 기록에서 고�
 const BLINK_MS = 10000;                      // 고른 매장 핀이 반짝이는 시간 (그 뒤엔 반짝임만 멈추고 핀은 맨 위에 그대로)
 // session = 로그인한 계정 { id, name, admin, sid(이 기기 로그인 표), max(기기 수), key(데이터 열쇠) }
 let session = {}, dataSource = "", teamState = {}, teamVer = 0, visitVer = 0, pending = [], lastSync = 0, syncErr = "";
+let reports = [], srvBuild = "";   // 아직 못 보낸 오류 제보 (이 기기에 두고 자동으로 다시 보냄) / 서버 버전 (진단용)
 // 칩 줄: src = S2 PMS(p) · 카카오페이(k) 켜고 끄기, showVisited = 방문한 매장도 보기, status = 네이버 확인 상태
 let prefs = { area: "", status: { ok: true, weak: true, none: true, unk: true }, showVisited: false, src: { p: true, k: true } };
 // PMS 리스트 이름 (예전 데이터는 S2), 카카오페이 매장은 없음
@@ -1227,7 +1234,11 @@ const nameOf = (s) => (s.s === "ok" && s.k) ? s.k : (s.kg || s.n);
 const isGuess = (s) => !(s.s === "ok" && s.k) && !!s.kg;
 // 방문한 곳: 지도에서 방문 완료를 눌렀거나(팀 기록) MAGA 엑셀에 이미 방문(VISIT)으로 온 매장(mv).
 // 같은 가게로 합친 핀은 안에 든 매장이 모두 끝나야 방문한 곳
-const doneOne = (m) => !!(visited[m.i] || m.mv);
+// AI 검수 실패로 다시 살린 매장(rv = 기준일 'YYYY-MM-DD'): 그날(한국 시간 0시) 전에 누른 방문은 완료로 안 침
+const rvMs = (m) => (m._rvMs !== undefined ? m._rvMs : (m._rvMs = m.rv ? Date.parse(m.rv + "T00:00:00+09:00") || 0 : 0));
+const doneOne = (m) => { const v = visited[m.i]; return m.rv ? !!(v && v.t >= rvMs(m)) : !!(v || m.mv); };
+const aiLeft = (m) => !!m.rv && !doneOne(m);                       // AI 검수 실패 — 아직 다시 안 감
+const aiOf = (s) => membersOf(s).some(aiLeft);
 const isDone = (s) => { const h = (s && s._host) || s; return h._mates ? doneOne(h) && h._mates.every(doneOne) : doneOne(h); };
 // 핀 위치: 네이버 매장 위치 > 주소 기준 좌표(Geocoding) > PMS 원본 좌표 — 한국 밖의 이상한 좌표(예: 91, 181)는 건너뜀
 const inKorea = (y, x) => typeof y === "number" && typeof x === "number" && y > 33 && y < 39 && x > 124 && x < 132;
@@ -1465,6 +1476,15 @@ async function api(body, ms) {
     if (timer) clearTimeout(timer);
   }
 }
+// 서버가 '잠깐 붐빔'이면 몇 초 쉬었다가 알아서 다시 (사람이 다시 누르지 않아도). 붐빔 응답은 서버가 아무것도 안 한 것이라 다시 보내도 괜찮음
+async function apiRetry(body, tries) {
+  for (let i = 0; ; i++) {
+    const r = await api(body);
+    if (!r || r.error !== "busy" || i >= (tries == null ? 2 : tries)) return r;
+    await new Promise((res) => setTimeout(res, 2500 * (i + 1)));
+  }
+}
+const BUSY_MSG = "서버가 잠깐 붐벼요. 몇 초 뒤에 다시 눌러 주세요.";
 const isSessionErr = (r) => !!r && (r.error === "session" || r.error === "mustchange");
 function sessionMsg(r) {
   if (!r) return "";
@@ -1563,10 +1583,10 @@ async function openData(buf, a) {
   let got = await tryKeys(buf, [a.key].concat(a.keys || []));
   if (!got) {
     let r;
-    try { r = await api({ op: "keys", sid: a.sid }); }
+    try { r = await apiRetry({ op: "keys", sid: a.sid }); }
     catch (e) { throw new Error("데이터를 열려면 인터넷 연결이 필요해요. 연결을 확인하고 다시 열어 주세요."); }
     if (isSessionErr(r)) throw Object.assign(new Error("session"), { res: r });
-    if (!r.ok) throw new Error("서버에서 데이터 열쇠를 받지 못했어요: " + (r.error === "code" ? "앱스스크립트가 예전 버전이에요 (관리자: 새 버전으로 배포)" : r.error || "?"));
+    if (!r.ok) throw new Error(r.error === "busy" ? BUSY_MSG : "서버에서 데이터 열쇠를 받지 못했어요: " + (r.error === "code" ? "앱스스크립트가 예전 버전이에요 (관리자: 새 버전으로 배포)" : r.error || "?"));
     got = await tryKeys(buf, r.keys || []);
     if (!got) {   // 받은 파일이 예전 것(휴대폰에 저장된 것)이거나 깨졌을 수 있어서 한 번 새로 받아서 다시
       try { const f = await fetch("stores.enc", { cache: "reload" }); if (f.ok) got = await tryKeys(await f.arrayBuffer(), r.keys || []); } catch (e) {}
@@ -1583,13 +1603,14 @@ async function loginFlow(id, msg) {
   let v = await authForm("login", { id, msg, desc });
   for (;;) {
     let r;
-    try { r = await api({ op: "login", id: v.id, pw: v.pw, dev: deviceLabel(), cid: deviceId() }); }
+    try { r = await apiRetry({ op: "login", id: v.id, pw: v.pw, dev: deviceLabel(), cid: deviceId() }); }
     catch (e) { v = await authForm("login", { id: v.id, desc, msg: "연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요." }); continue; }
     if (!r.ok) {
       const why = r.error === "code" ? "앱스스크립트가 예전 버전이에요. 관리자가 새 버전으로 배포해야 해요."
         : r.why === "locked" ? "비밀번호를 여러 번 틀려서 10분 동안 잠겼어요. 잠시 뒤 다시 해 주세요."
         : r.why === "disabled" ? "이 계정은 지금 쓸 수 없어요. 관리자에게 물어봐 주세요."
         : r.error === "login" ? "아이디나 비밀번호가 맞지 않아요." + (r.left != null && r.left <= 3 ? ` (${r.left}번 더 틀리면 10분 동안 잠겨요)` : "")
+        : r.error === "busy" ? BUSY_MSG
         : "문제가 생겼어요: " + (r.error || "?");
       v = await authForm("login", { id: v.id, desc, msg: why });
       continue;
@@ -1614,12 +1635,12 @@ async function passwordFlow(forced) {
     if (!v) return null;
     let r;
     keep = true; focus = "";
-    try { r = await api({ op: "passwd", sid: session.sid, old: v.old, pw: v.pw1 }); }
+    try { r = await apiRetry({ op: "passwd", sid: session.sid, old: v.old, pw: v.pw1 }); }
     catch (e) { msg = "연결이 안 돼요. 인터넷을 확인하고 다시 해 주세요."; continue; }
     if (r.ok) { $("login").style.display = "none"; return r; }
     if (isSessionErr(r) && r.error !== "mustchange") { $("login").style.display = "none"; onSessionError(r, true); return null; }
     msg = r.why === "old" ? "지금 비밀번호가 맞지 않아요." : r.why === "short" ? "새 비밀번호는 6자 이상으로 정해 주세요."
-      : r.why === "same-id" ? "아이디와 똑같은 비밀번호는 쓸 수 없어요." : "바꾸지 못했어요: " + (r.error || "?");
+      : r.why === "same-id" ? "아이디와 똑같은 비밀번호는 쓸 수 없어요." : r.error === "busy" ? BUSY_MSG : "바꾸지 못했어요: " + (r.error || "?");
     if (r.why === "old") { $("pwOld").value = ""; focus = "pwOld"; }          // 틀린 칸만 비움
     else if (r.why) { $("pwNew").value = ""; $("pwNew2").value = ""; focus = "pwNew"; }
   }
@@ -1651,10 +1672,11 @@ async function openWithCode(buf) {
 
 async function logout() {
   closeMenu();
-  if (pending.length && !confirm(`아직 보내지 못한 방문 ${pending.length}건이 있어요. 로그아웃하면 이 기기에서 지워져요. 로그아웃할까요?`)) return;
+  const left = [pending.length ? `방문 ${pending.length}건` : "", reports.length ? `오류 제보 ${reports.length}건` : ""].filter(Boolean).join(" · ");
+  if (left && !confirm(`아직 보내지 못한 ${left}이 있어요. 로그아웃하면 이 기기에서 지워져요. 로그아웃할까요?`)) return;
   try { await api({ op: "logout", sid: session.sid }); } catch (e) {}
   lsSet(LS_AUTH, { id: session.id });
-  lsSet(LS_QUEUE, []); lsSet(LS_TEAMCACHE, {}); lsSet(LS_TEAMVER, 0);
+  lsSet(LS_QUEUE, []); lsSet(LS_REPORTS, []); lsSet(LS_TEAMCACHE, {}); lsSet(LS_TEAMVER, 0);
   location.reload();
 }
 // 서버가 '로그인 끝남'이라고 하면: 잠깐의 오류일 수 있어서 한 번 더 확인 → 그래도 같으면 로그인 화면으로 (방문 기록 대기열은 그대로)
@@ -1696,6 +1718,7 @@ function loadVisited() {
   if (TEAM_SYNC_URL) {
     if (!Object.keys(teamState).length) { teamState = lsGet(LS_TEAMCACHE, {}); teamVer = lsGet(LS_TEAMVER, 0); }
     pending = lsGet(LS_QUEUE, []);
+    reports = lsGet(LS_REPORTS, []);
     recompute();
   } else {
     const raw = lsGet(LS_KEY, {});
@@ -1746,6 +1769,7 @@ async function syncTeam() {
       again = pending.length > 0;          // 보내는 사이에 새로 누른 방문이 있으면 바로 이어서
       changed = takeVisits(r) || batch.length > 0;
       if (r.me && (r.me.name !== session.name || !!r.me.admin !== !!session.admin)) { session.name = r.me.name; session.admin = !!r.me.admin; saveAuth(); }
+      srvBuild = r.srv || "예전 버전";
     }
   } catch (e) {
     const slow = e && e.name === "AbortError";
@@ -1762,6 +1786,39 @@ async function syncTeam() {
     render();      // 위 줄의 '공유 ✓ 시각'
   }
   if (again) setTimeout(syncTeam, 300);
+  else if (reports.length) sendReports();
+}
+
+// 오류 제보 보내기 (이 기기에 저장해 둔 것을 하나씩). 붐비거나 연결이 안 되면 그대로 두고 다음 동기화 때 다시
+let reporting = false;
+async function sendReports() {
+  if (reporting || !session.sid) return reports.length ? "wait" : "ok";
+  reporting = true;
+  let res = "ok";
+  try {
+    while (reports.length) {
+      const rep = reports[0];
+      let r;
+      try { r = await apiRetry({ op: "report", sid: session.sid, report: rep }, 1); }
+      catch (e) { res = "net"; break; }
+      if (isSessionErr(r)) { res = "session"; break; }       // 로그인 문제는 동기화 쪽에서 확인 (제보는 그대로 남아요)
+      if (!r || r.error === "busy") { res = "busy"; break; }
+      if (!r.ok) {                                            // 서버 오류: 몇 번 해 보고 계속 안 되면 그 제보만 빼요 (뒤의 제보가 막히지 않게)
+        res = r.error || "fail";
+        syncLog("오류 제보", "error=" + res + (r.msg ? " " + r.msg : ""));
+        rep.f = (rep.f || 0) + 1;
+        if (rep.f >= 5) reports = reports.filter((x) => x.rid !== rep.rid);
+        lsSet(LS_REPORTS, reports);
+        break;
+      }
+      reports = reports.filter((x) => x.rid !== rep.rid);
+      lsSet(LS_REPORTS, reports);
+    }
+  } finally {
+    reporting = false;
+  }
+  if (map) render();
+  return res;
 }
 
 function syncNow() { closeMenu(); lastFull = 0; syncTeam(); }
@@ -1785,7 +1842,7 @@ function startTeamSync() {
 
 function syncLabel() {
   if (!TEAM_SYNC_URL) return "";
-  if (pending.length) return ` · 전송 대기 ${pending.length}건`;
+  if (pending.length || reports.length) return (pending.length ? ` · 전송 대기 ${pending.length}건` : "") + (reports.length ? ` · 제보 ${reports.length}건 대기` : "");
   if (syncErr) return ` · 팀 공유: ${syncErr}`;
   if (lastSync) return ` · 공유 ✓ ${new Date(lastSync).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
   return " · 팀 공유 연결 중…";
@@ -1935,7 +1992,7 @@ function openMenu() {
   if (TEAM_SYNC_URL) {
     $("teamInfo").innerHTML = `<b>${esc(session.name || "")}</b> 님${session.id ? ` (아이디 ${esc(session.id)})` : ""}${session.admin ? " · 관리자" : ""}` +
       ` — 방문 완료를 누르면 팀 지도에 이 이름으로 남아요. 이 계정은 기기 ${session.max || 2}대까지 로그인돼요.` +
-      `<br>${pending.length ? `전송 대기 ${pending.length}건 (인터넷 연결되면 자동 전송)` : lastSync ? "마지막 동기화 " + new Date(lastSync).toLocaleTimeString("ko-KR") : ""}`;
+      `<br>${pending.length || reports.length ? `전송 대기 ${[pending.length ? "방문 " + pending.length + "건" : "", reports.length ? "오류 제보 " + reports.length + "건" : ""].filter(Boolean).join(" · ")} (자동으로 보내요)` : lastSync ? "마지막 동기화 " + new Date(lastSync).toLocaleTimeString("ko-KR") : ""}`;
   }
   $("diag").textContent = diagText();
   $("menu").classList.add("open");
@@ -1985,13 +2042,15 @@ function diagText() {
   for (const s of stores) kinds[srcLabel(s)] = (kinds[srcLabel(s)] || 0) + 1;
   L.push(`매장 ${stores.length}: 확인됨 ${cnt.ok} / 확인필요 ${cnt.weak} / 없음 ${cnt.none} / 미확인 ${cnt.unk} / 주소좌표 ${geo}` +
          ` / ${Object.entries(kinds).map(([k, n]) => k + " " + n).join(" · ")}`);
+  const rvAll = stores.filter((s) => s.rv && !s.out);
+  if (rvAll.length) L.push(`AI 검수 실패 다시 방문: ${rvAll.length}곳 (남은 ${rvAll.filter(aiLeft).length}곳 · 기준일 ${[...new Set(rvAll.map((s) => s.rv))].sort().join(", ")})`);
   L.push(`핀 ${hosts.length} (같은 가게 합침 ${hosts.filter((s) => s._mates).length}곳) / 보관 ${stores.filter((s) => s.out).length}` +
          ` (보이는 곳 ${stores.filter((s) => s.out && !gone(s)).length}) / 칩 S2 ${prefs.src.p ? "켬" : "끔"}` +
          ` · 카카오 ${prefs.src.k ? "켬" : "끔"} · 방문한 매장 ${prefs.showVisited ? "보임" : "숨김"}`);
   const sample = stores.find((s) => s.s === "ok" && s.ny != null);
   L.push(`좌표 이상: 네이버 ${badNaver} / PMS ${badPms} / 표시 불가 ${noPos}` + (sample ? ` (예: ${sample.ny}, ${sample.nx})` : ""));
   L.push(`데이터: ${dataSource || "-"} / 팀 공유: ${TEAM_SYNC_URL ? "켜짐" : "꺼짐"}` +
-         (TEAM_SYNC_URL ? ` / ${session.name || "-"}(${session.id || "-"}) / 버전 ${teamVer} / 대기 ${pending.length} / 마지막 ${lastSync ? new Date(lastSync).toLocaleTimeString("ko-KR") : "-"}${syncErr ? " / " + syncErr : ""}` : ""));
+         (TEAM_SYNC_URL ? ` / ${session.name || "-"}(${session.id || "-"}) / 버전 ${teamVer} / 대기 ${pending.length}${reports.length ? " · 제보 " + reports.length : ""} / 서버 ${srvBuild || "-"} / 마지막 ${lastSync ? new Date(lastSync).toLocaleTimeString("ko-KR") : "-"}${syncErr ? " / " + syncErr : ""}` : ""));
   if (DIAG.errors.length) L.push("오류: " + DIAG.errors.slice(-3).join(" | "));
   const sl = lsGet(LS_SYNCLOG, []);
   if (sl.length) L.push("팀 공유 오류 기록:\n  " + sl.slice().reverse().join("\n  "));
@@ -2235,17 +2294,17 @@ function markerHtml(list, mode) {
   const f = focusId && list.some((s) => s.i === focusId);
   if (f) mode = "label";                   // 고른 매장은 작은 점 대신 이름이 붙은 핀으로
   const fc = f ? " focus" : "";
-  const n = list.length, v = list.every(isDone) ? " visited" : "", bg = groupColor(list);
+  const n = list.length, v = list.every(isDone) ? " visited" : "", bg = groupColor(list), ai = list.some(aiOf);
   // 카카오페이만 있는 자리는 노란 테두리 네모, 카카오페이+딩톡(합친 가게)이 있으면 노란 테두리 동그라미
   const grp = (n > 1 ? " grp" : "") + (list.every((s) => s._ko) ? " kk" : list.some((s) => s._hk) ? " mix" : "");
   if (mode === "dot") {
     const sz = n > 1 ? 13 : 10;
-    return { sz, html: `<div class="mk${fc}" style="width:${sz}px;height:${sz}px"><div class="dot${v}${grp}" style="background:${bg}"></div></div>` };
+    return { sz, html: `<div class="mk${fc}" style="width:${sz}px;height:${sz}px"><div class="dot${v}${grp}${ai ? " ai" : ""}" style="background:${bg}"></div></div>` };
   }
   const sz = n > 1 ? 22 : 18;
   const first = f ? list.find((s) => s.i === focusId) : list[0];
   const label = mode === "label" ? `<span class="lbl" style="left:${sz + 4}px;top:${(sz - 18) / 2}px${f ? ";font-weight:700" : ""}">${esc(nameOf(first))}${n > 1 ? ` 외 ${n - 1}곳` : ""}</span>` : "";
-  return { sz, html: `<div class="mk up${fc}" style="width:${sz}px;height:${sz}px"><div class="pin${v}${grp}" style="background:${bg}">${n > 1 ? n : ""}</div>${label}</div>` };
+  return { sz, html: `<div class="mk up${fc}" style="width:${sz}px;height:${sz}px"><div class="pin${v}${grp}" style="background:${bg}">${n > 1 ? n : ""}</div>${ai ? '<b class="aib">AI</b>' : ""}${label}</div>` };
 }
 
 /* ---------- 많이 축소했을 때: 지역별로 묶어 '남은 수'를 숫자 원으로 ---------- */
@@ -2308,7 +2367,8 @@ function nearbyGroups(g) {
 }
 
 // 목록·검색에서 매장 옆 작은 표시: 카카오페이 / 딩톡+카카오(같은 가게로 합친 곳)
-const tagHtml = (s) => (s._ko ? '<span class="ktag">카카오</span>' : s._hk ? '<span class="ktag">딩톡+카카오</span>' : "");
+const tagHtml = (s) => (s._ko ? '<span class="ktag">카카오</span>' : s._hk ? '<span class="ktag">딩톡+카카오</span>' : "") +
+  (aiOf(s) ? '<span class="aitag">AI 재방문</span>' : "");
 
 function openSpot(entries, near) {
   if (entries) spotList = { entries, near };
@@ -2353,7 +2413,8 @@ const distM = (a, b) => {       // 두 좌표 사이 거리(m)
 // 합친 가게 안의 매장 하나 (딩톡 PMS 매장 → DingTalk 버튼, 카카오페이 매장 → 결제 테스트 QR)
 function memberCard(m, host) {
   const k = m.src === "k", v = visited[m.i];
-  const state = m.mv ? `<span class="rd done">✓ MAGA ${esc(shortWhen(m.mv))}</span>`
+  const state = aiLeft(m) ? `<span class="rd ai">AI 검수 실패 · 다시 방문</span>`
+    : m.mv && !m.rv ? `<span class="rd done">✓ MAGA ${esc(shortWhen(m.mv))}</span>`
     : v ? `<span class="rd done">✓ ${esc(shortWhen(v.t))}${v.u ? " " + esc(v.u) : ""}</span>` : `<span class="rd todo">방문 전</span>`;
   const d = m === host ? 0 : distM(posOf(host), posOf(m));
   const addr = m.ra || m.a || m.q || "";
@@ -2402,13 +2463,19 @@ function openSheet(s, fromList, fromHist) {
   info.push(`핀 위치: ${posLabel(s)}${verified && s.d != null ? ` · ${s.src === "k" ? "주소 위치" : "PMS 좌표"}와 ${s.d.toLocaleString()}m 차이` : ""}`);
   info.push([...new Set(M.map((m) => m.g))].map(esc).join(" · "));
   if (Array.isArray(s.qs) && s.qs.length && s.s !== "ok") info.push(`네이버에서 찾아본 검색어: ${s.qs.map(esc).join(" · ")}`);
+  for (const m of M.filter((m) => m.rv)) {                 // AI 검수 실패로 다시 살린 매장
+    const who = merged ? `${esc(srcLabel(m))} ${esc(m.n)}: ` : "";
+    info.push(doneOne(m) ? `${who}<b>AI 검수 실패 → 다시 방문 완료</b>`
+      : `${who}<b style="color:#6d28d9">AI 검수 실패 — 다시 방문해 주세요</b>${m.fv ? ` (지난 방문 ${esc(m.fv)})` : ""}`);
+  }
   if (!merged) {
     const v = visited[s.i];
-    if (v) info.push(`<b>방문 완료</b>: ${new Date(v.t).toLocaleString("ko-KR")}${v.u ? " · " + esc(v.u) : ""}`);
-    if (s.mv) info.push(`<b>MAGA 방문 완료</b>: ${esc(s.mv)}`);   // 방문자 계정(회사 정보)은 안 보여줌
+    if (v) info.push(s.rv && !doneOne(s) ? `지도에서 누른 방문: ${new Date(v.t).toLocaleString("ko-KR")}${v.u ? " · " + esc(v.u) : ""} — AI 검수 실패 전이라 다시 가야 해요`
+      : `<b>방문 완료</b>: ${new Date(v.t).toLocaleString("ko-KR")}${v.u ? " · " + esc(v.u) : ""}`);
+    if (s.mv && !s.rv) info.push(`<b>MAGA 방문 완료</b>: ${esc(s.mv)}`);   // 방문자 계정(회사 정보)은 안 보여줌
   }
   // 방문 완료: 합친 가게는 안의 매장을 한 번에 (MAGA 에서 이미 끝난 매장은 그대로)
-  const done = isDone(s), left = M.filter((m) => !doneOne(m)).length, mapDone = M.some((m) => visited[m.i]);
+  const done = isDone(s), left = M.filter((m) => !doneOne(m)).length, mapDone = M.some((m) => visited[m.i] && doneOne(m));
   const mainBtn = done && !mapDone ? `<span class="btn wide mvdone">MAGA에서 방문 완료된 ${merged ? "가게" : "매장"}이에요</span>`
     : done ? `<button class="btn wide" onclick="toggleVisited('${s.i}')">방문 취소 (핀 다시 보이기)</button>`
     : `<button class="btn wide done" onclick="toggleVisited('${s.i}')">✓ 방문 완료${merged ? (left < M.length ? ` (남은 ${left}곳)` : ` (${M.length}곳 모두)`) : ""} (핀 숨기기)</button>`;
@@ -2419,6 +2486,7 @@ function openSheet(s, fromList, fromHist) {
     <h2>${esc(name)} <button class="cpy" onclick="copyName('${s.i}')">복사</button></h2>
     <span class="badge" style="background:${STATUS[st(s)].color}">${STATUS[st(s)].label}</span>
     ${s._hk ? `<span class="badge kbadge">카카오페이 SQR</span>` : ""}
+    ${aiOf(s) ? `<span class="badge" style="background:#7c3aed">AI 검수 실패 · 다시 방문</span>` : ""}
     ${merged && !s._ko ? `<span class="badge" style="background:#1677ff">딩톡 PMS</span>` : ""}
     ${isGuess(s) ? `<span class="badge" style="background:#8e8e93">한글 추정</span>` : ""}
     ${s.s === "none" ? `<div class="sub" style="color:var(--none)">네이버 지도에서 같은 이름을 찾지 못했어요. 폐업·이전했거나 이름이 다를 수 있어요.</div>` : ""}
@@ -2500,12 +2568,12 @@ async function openHistory(month, all) {
   if (!TEAM_SYNC_URL) h = localHistory(month);
   else {
     let r;
-    try { r = await api({ op: "history", sid: session.sid, month: month || "", all: !!all }); }
+    try { r = await apiRetry({ op: "history", sid: session.sid, month: month || "", all: !!all }); }
     catch (e) { r = { error: "net" }; }
     if (seq !== openHistory.seq || current || spotList || !isOpen("sheet")) return;   // 기다리는 사이 다른 창을 열었으면 그대로
     if (isSessionErr(r)) return onSessionError(r, true);
     if (!r.ok) {
-      $("sheetBody").innerHTML = `<h2>방문 기록</h2><div class="sub">${r.error === "net" ? "연결이 안 돼요. 인터넷을 확인해 주세요."
+      $("sheetBody").innerHTML = `<h2>방문 기록</h2><div class="sub">${r.error === "net" ? "연결이 안 돼요. 인터넷을 확인해 주세요." : r.error === "busy" ? BUSY_MSG
         : r.error === "code" || r.error === "bad request" ? "앱스스크립트가 예전 버전이에요 (관리자: 새 버전으로 배포)" : "불러오지 못했어요: " + esc(r.error || "?")}</div>
         <div class="btns"><button class="btn primary wide" id="hRetry">다시 시도</button></div>`;
       $("hRetry").onclick = () => openHistory(month, all);
@@ -2663,15 +2731,17 @@ async function sendReport() {
   if (k === 3 && !etc) { $("repEtc").focus(); return alert("기타 내용을 적어 주세요."); }
   const memo = k === 3 ? "기타: " + etc : REPORT_OPTS[k];
   const actual = $("repActual").value.trim();
-  $("repSend").disabled = true;
-  try {
-    const r = await api({ op: "report", sid: session.sid, report: { pms: s.n, shown: nameOf(s) !== s.n ? nameOf(s) : "", actual, memo, id: s.i } });
-    if (isSessionErr(r)) { closeReport(); return onSessionError(r, true); }
-    if (r.error === "busy") { $("repSend").disabled = false; return alert("잠깐 붐벼요. 잠시 뒤 다시 보내 주세요."); }
-    if (!r.ok) throw new Error(r.error || "fail");
-    closeReport();
-    toast("오류 제보를 보냈어요. 다음 네이버 확인 때 반영돼요.");
-  } catch (e) { $("repSend").disabled = false; alert("보내지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요."); }
+  // 먼저 이 기기에 저장 → 바로 보내 보고, 붐비거나 연결이 안 되면 자동으로 다시 보내요 (다시 누를 필요 없음)
+  reports.push({ rid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t: Date.now(),
+                 pms: s.n, shown: nameOf(s) !== s.n ? nameOf(s) : "", actual, memo, id: s.i });
+  lsSet(LS_REPORTS, reports);
+  closeReport();
+  render();
+  const res = await sendReports();
+  if (res === "ok") toast("오류 제보를 보냈어요. 다음 네이버 확인 때 반영돼요.");
+  else if (res === "wait") toast("오류 제보를 보내고 있어요.");
+  else if (res === "session") syncTeam();                    // 로그인 문제는 동기화 쪽에서 확인 (제보는 그대로 남아요)
+  else toast("오류 제보를 저장했어요. 곧 자동으로 보내요.");
 }
 
 /* ---------- 검색 ---------- */
@@ -3355,7 +3425,7 @@ window.addEventListener("resize", () => {
 /* ---------- 새 버전 자동 적용 ----------
    휴대폰은 페이지를 잠깐(GitHub는 최대 10분) 저장해 두고 그걸 보여 줘서, index.html 을 바꿔도 새로고침만으로는 안 바뀔 때가 있어요.
    열 때·다시 볼 때마다 서버의 index.html 버전을 확인해서, 다르면 새 버전으로 다시 열어요. (index.html 을 고칠 때마다 아래 버전도 바꿈) */
-const APP_VERSION = "2026-11-26.1";
+const APP_VERSION = "2026-12-01.1";
 let updLast = 0, publishing = false;
 const appBase = () => location.pathname.replace(/[^/]*$/, "");
 async function checkUpdate(atStart) {
