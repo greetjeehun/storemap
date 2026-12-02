@@ -56,12 +56,12 @@
   .pin.visited { opacity: .45; }
   .dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.55); }
   .dot.visited { opacity: .4; }
-  /* AI 검수 실패로 다시 가야 하는 매장: 핀 오른쪽 위 'AI' · 작은 점은 보라 테두리 */
-  .aib { position: absolute; right: -11px; top: -9px; background: #7c3aed; color: #fff; font-size: 9px; font-weight: 800; line-height: 13px;
+  /* AI 검수 실패로 다시 가야 하는 매장: 핀 오른쪽 위 분홍 'AI' · 작은 점은 분홍 테두리 (미확인 보라와 헷갈리지 않게) */
+  .aib { position: absolute; right: -11px; top: -9px; background: #ec4899; color: #fff; font-size: 9px; font-weight: 800; line-height: 13px;
     padding: 0 3px; border-radius: 6px; border: 1.5px solid #fff; pointer-events: none; }
-  .dot.ai { outline: 2px solid #7c3aed; outline-offset: 1px; }
-  .aitag { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: #7c3aed; border-radius: 4px; padding: 0 4px; margin-left: 5px; vertical-align: 1px; }
-  .rd.ai { background: #f3e8ff; color: #6d28d9; }
+  .dot.ai { outline: 2px solid #ec4899; outline-offset: 1px; }
+  .aitag { display: inline-block; font-size: 10px; font-weight: 700; color: #fff; background: #ec4899; border-radius: 4px; padding: 0 4px; margin-left: 5px; vertical-align: 1px; }
+  .rd.ai { background: #fce7f3; color: #be185d; }
   .pin.visited:not(.grp)::after { content: "✓"; color: #fff; font-size: 11px; font-weight: 700; display: block; text-align: center; line-height: 13px; }
   /* 한 자리에 매장이 여러 개: 점은 검은 테두리, 핀은 숫자 */
   .dot.grp { width: 13px; height: 13px; box-shadow: 0 0 0 1.5px #222, 0 1px 3px rgba(0,0,0,.5); }
@@ -118,8 +118,18 @@
   #repEtc { display: none; width: 100%; box-sizing: border-box; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 15px; resize: vertical; }
   .replabel { display: block; margin-top: 14px; font-size: 14px; font-weight: 600; }
   .replabel span { font-weight: 400; color: var(--muted); font-size: 12px; }
-  #repActual { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 15px; }
+  #repActual { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 15px; }
+  /* 입력창 오른쪽 끝 지우기 버튼 (글자가 있을 때만 · 누르면 다 지우고 바로 다시 입력) */
+  .clr { position: relative; margin-top: 6px; }
+  .clr input { padding-right: 42px !important; }
+  .clrx { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; padding: 0; border: 0; background: none;
+    display: none; align-items: center; justify-content: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .clrx::before { content: "×"; width: 20px; height: 20px; border-radius: 50%; background: #b8b8bf; color: #fff; font-size: 17px; font-weight: 700; line-height: 19px; text-align: center; }
+  .clrx:active::before { background: #8e8e93; }
+  .clr.has .clrx { display: flex; }
+  #repActual:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(3, 199, 90, .15); }
   .rchip { display: inline-block; margin: 8px 6px 0 0; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: #f7f7f9; font-size: 13px; cursor: pointer; }
+  .rchip.on { border-color: var(--accent); background: #effaf3; }
   .btn.mvdone { background: #f2f2f7; border-color: #f2f2f7; color: var(--muted); }
   .cpy { font: inherit; font-size: 11px; line-height: 1.5; padding: 0 7px; margin-left: 4px; border-radius: 6px; border: 1px solid var(--line);
     background: #fff; color: var(--muted); vertical-align: 1px; cursor: pointer; }
@@ -200,8 +210,8 @@
     <div class="sub" id="repName"></div>
     <div id="repOpts"></div>
     <textarea id="repEtc" rows="2" placeholder="기타 내용을 적어 주세요"></textarea>
-    <label class="replabel" for="repActual">네이버에 있는 실제 매장명 <span>(알면 적어 주세요)</span></label>
-    <input id="repActual" type="text" placeholder="예: 스타벅스 연희동점" autocomplete="off">
+    <label class="replabel" for="repActual">네이버에 있는 실제 매장명 <span>(틀린 부분만 고쳐 주세요)</span></label>
+    <div class="clr"><input id="repActual" type="text" placeholder="예: 스타벅스 연희동점" autocomplete="off" enterkeyhint="done"><button type="button" class="clrx" aria-label="모두 지우기" tabindex="-1"></button></div>
     <div id="repChips"></div>
     <div class="btns"><button class="btn primary" id="repSend" onclick="sendReport()">보내기</button><button class="btn" onclick="closeReport()">닫기</button></div>
   </div>
@@ -2466,7 +2476,7 @@ function openSheet(s, fromList, fromHist) {
   for (const m of M.filter((m) => m.rv)) {                 // AI 검수 실패로 다시 살린 매장
     const who = merged ? `${esc(srcLabel(m))} ${esc(m.n)}: ` : "";
     info.push(doneOne(m) ? `${who}<b>AI 검수 실패 → 다시 방문 완료</b>`
-      : `${who}<b style="color:#6d28d9">AI 검수 실패 — 다시 방문해 주세요</b>${m.fv ? ` (지난 방문 ${esc(m.fv)})` : ""}`);
+      : `${who}<b style="color:#be185d">AI 검수 실패 — 다시 방문해 주세요</b>${m.fv ? ` (지난 방문 ${esc(m.fv)})` : ""}`);
   }
   if (!merged) {
     const v = visited[s.i];
@@ -2486,7 +2496,7 @@ function openSheet(s, fromList, fromHist) {
     <h2>${esc(name)} <button class="cpy" onclick="copyName('${s.i}')">복사</button></h2>
     <span class="badge" style="background:${STATUS[st(s)].color}">${STATUS[st(s)].label}</span>
     ${s._hk ? `<span class="badge kbadge">카카오페이 SQR</span>` : ""}
-    ${aiOf(s) ? `<span class="badge" style="background:#7c3aed">AI 검수 실패 · 다시 방문</span>` : ""}
+    ${aiOf(s) ? `<span class="badge" style="background:#ec4899">AI 검수 실패 · 다시 방문</span>` : ""}
     ${merged && !s._ko ? `<span class="badge" style="background:#1677ff">딩톡 PMS</span>` : ""}
     ${isGuess(s) ? `<span class="badge" style="background:#8e8e93">한글 추정</span>` : ""}
     ${s.s === "none" ? `<div class="sub" style="color:var(--none)">네이버 지도에서 같은 이름을 찾지 못했어요. 폐업·이전했거나 이름이 다를 수 있어요.</div>` : ""}
@@ -2714,15 +2724,39 @@ function reportError(id) {
     if (r.value === "3") $("repEtc").focus();
   }));
   $("repEtc").value = ""; $("repEtc").style.display = "none";
-  $("repActual").value = "";
-  // 네이버 후보가 있으면 눌러서 바로 채우기
-  const cands = [...new Set([s.s !== "ok" ? s.k : "", s.kg].filter((x) => x && x !== s.n))];
+  // 실제 매장명: 지도에 보이는 이름을 미리 넣어 둠 → 틀린 부분만 고치면 돼요 (아예 다르면 × 로 지우고 새로)
+  const inp = $("repActual"), now = nameOf(s);
+  if (!inp._upd) clearable(inp);
+  inp._prefill = now;
+  setInput(inp, now, false);
+  // 다른 후보(네이버 후보 · 한글 추정 · 한글로 된 리스트 이름)는 누르면 입력창에 들어가요 (이어서 고칠 수 있게 커서는 맨 끝)
+  const cands = [...new Set([s.s !== "ok" ? s.k : "", s.kg, /[가-힣]/.test(s.n) ? s.n : ""].filter((x) => x && x !== now))];
   $("repChips").innerHTML = cands.map((c) => `<span class="rchip" data-v="${esc(c)}">${esc(c)} ← 이 이름이에요</span>`).join("");
-  $("repChips").querySelectorAll(".rchip").forEach((c) => (c.onclick = () => { $("repActual").value = c.dataset.v; }));
+  const mark = () => $("repChips").querySelectorAll(".rchip").forEach((c) => c.classList.toggle("on", c.dataset.v === inp.value.trim()));
+  $("repChips").querySelectorAll(".rchip").forEach((c) => (c.onclick = () => { setInput(inp, c.dataset.v, true); mark(); }));
+  inp.oninput = mark;
   $("repSend").disabled = false;
   $("repBox").style.display = "flex";
 }
 function closeReport() { $("repBox").style.display = "none"; repId = null; }
+// 입력창에 지우기(×) 버튼: 글자가 있으면 보이고, 누르면 모두 지운 뒤 커서를 그대로 둬서 바로 새로 적을 수 있게
+function clearable(inp) {
+  const box = inp.parentElement, x = box.querySelector(".clrx");
+  const upd = () => box.classList.toggle("has", !!inp.value);
+  inp.addEventListener("input", upd);
+  x.addEventListener("pointerdown", (e) => e.preventDefault());          // 키보드가 내려가지 않게
+  x.addEventListener("mousedown", (e) => e.preventDefault());
+  x.onclick = () => { inp.value = ""; upd(); inp.focus(); inp.dispatchEvent(new Event("input")); };
+  inp._upd = upd;
+  upd();
+}
+// 값을 넣고 커서를 맨 끝으로 (이어서 고치기 쉽게)
+function setInput(inp, v, focus) {
+  inp.value = v;
+  if (inp._upd) inp._upd();
+  inp.dispatchEvent(new Event("input"));
+  if (focus) { inp.focus(); try { inp.setSelectionRange(v.length, v.length); } catch (e) {} }
+}
 async function sendReport() {
   const s = byId.get(repId);
   if (!s) return closeReport();
@@ -2730,7 +2764,8 @@ async function sendReport() {
   const etc = $("repEtc").value.trim();
   if (k === 3 && !etc) { $("repEtc").focus(); return alert("기타 내용을 적어 주세요."); }
   const memo = k === 3 ? "기타: " + etc : REPORT_OPTS[k];
-  const actual = $("repActual").value.trim();
+  let actual = $("repActual").value.trim();
+  if (actual === ($("repActual")._prefill || "").trim()) actual = "";   // 지금 이름을 안 고쳤으면 '실제 매장명'은 비워서 보냄
   // 먼저 이 기기에 저장 → 바로 보내 보고, 붐비거나 연결이 안 되면 자동으로 다시 보내요 (다시 누를 필요 없음)
   reports.push({ rid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), t: Date.now(),
                  pms: s.n, shown: nameOf(s) !== s.n ? nameOf(s) : "", actual, memo, id: s.i });
@@ -3425,7 +3460,7 @@ window.addEventListener("resize", () => {
 /* ---------- 새 버전 자동 적용 ----------
    휴대폰은 페이지를 잠깐(GitHub는 최대 10분) 저장해 두고 그걸 보여 줘서, index.html 을 바꿔도 새로고침만으로는 안 바뀔 때가 있어요.
    열 때·다시 볼 때마다 서버의 index.html 버전을 확인해서, 다르면 새 버전으로 다시 열어요. (index.html 을 고칠 때마다 아래 버전도 바꿈) */
-const APP_VERSION = "2026-12-01.1";
+const APP_VERSION = "2026-12-02.1";
 let updLast = 0, publishing = false;
 const appBase = () => location.pathname.replace(/[^/]*$/, "");
 async function checkUpdate(atStart) {
