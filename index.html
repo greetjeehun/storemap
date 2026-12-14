@@ -1216,7 +1216,7 @@ const CLUSTER_MIN = 60;        // 화면에 이보다 많을 때만 묶음 (적�
 const CLUSTER_CELL = 120;      // 묶는 칸 크기(px) — 이 안에 든 매장을 한 원으로 (클수록 크게 묶임)
 const LS_KEY = "storemap.visited.v1", LS_PREF = "storemap.prefs.v1", LS_USER = "storemap.user.v1",
       LS_QUEUE = "storemap.queue.v1", LS_TEAMCACHE = "storemap.team.v1", LS_MIGRATED = "storemap.migrated.v1",
-      LS_ADMIN = "storemap.admin.v1", LS_SYNCLOG = "storemap.synclog.v1", LS_REPORTS = "storemap.reports.v1",
+      LS_ADMIN = "storemap.admin.v1", LS_SYNCLOG = "storemap.synclog.v1", LS_REPORTS = "storemap.reports.v1", LS_SYNCOK = "storemap.syncok.v1",
       LS_AUTH = "storemap.auth.v2", LS_DEVICE = "storemap.device.v1", LS_TEAMVER = "storemap.teamver.v2";
 const IS_LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 
@@ -1706,11 +1706,33 @@ async function readJson(r, what) {
   try { const j = JSON.parse(t); if (j && j.error) syncLog(what, "error=" + j.error + (j.why ? "/" + j.why : "")); return j; }
   catch (e) { syncLog(what, `HTTP ${r.status} JSON 아님: ${t.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)}`); throw e; }
 }
-// 팀 공유 오류 기록 (☰ 메뉴 아래 '진단'에 최근 8개)
+// 팀 공유 오류 기록 (☰ 메뉴 아래 '진단'). 같은 오류는 묶어서, 그 뒤 다시 연결됐으면 '해결됨'으로 한 줄만 보여요
+const LOG_DAYS = 14;
+function syncLogs() {
+  const cut = Date.now() - LOG_DAYS * 864e5;
+  return lsGet(LS_SYNCLOG, []).map((x) => (typeof x === "string" ? { t: 0, w: "", m: x } : x)).filter((x) => x && (x.t === 0 || x.t > cut));
+}
 function syncLog(what, msg) {
-  const L = lsGet(LS_SYNCLOG, []);
-  L.push(new Date().toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + ` ${what}: ${msg}`);
-  lsSet(LS_SYNCLOG, L.slice(-8));
+  const L = syncLogs().filter((x) => x.t);          // 예전 형식(글자만)은 정리
+  L.push({ t: Date.now(), w: String(what), m: String(msg).slice(0, 120) });
+  lsSet(LS_SYNCLOG, L.slice(-40));
+}
+const LOG_WHAT = { sync: "동기화", report: "오류 제보", login: "로그인", keys: "데이터 열쇠", history: "방문 기록", passwd: "비밀번호" };
+function logText(x) {
+  const m = x.m.replace(/^error=busy$/, "서버가 붐빔 (잠시 뒤 자동으로 다시)").replace(/^연결 오류 (Failed to fetch|Load failed|NetworkError.*)$/, "연결 안 됨 ($1)")
+    .replace(/^error=session\/kicked$/, "다른 기기 로그인으로 로그아웃됨").replace(/^error=/, "서버 응답: ");
+  return (LOG_WHAT[x.w] || x.w || "") + (x.w ? " · " : "") + m;
+}
+const shortT = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+// 같은 오류끼리 묶기: '동기화 · 연결 안 됨 ×3 (12/3 09:25 ~ 10:14)'
+function groupLogs(list) {
+  const G = new Map();
+  for (const x of list) {
+    const k = logText(x), g = G.get(k);
+    if (g) { g.n++; g.t0 = Math.min(g.t0, x.t); g.t1 = Math.max(g.t1, x.t); } else G.set(k, { k, n: 1, t0: x.t, t1: x.t });
+  }
+  return [...G.values()].sort((a, b) => b.t1 - a.t1)
+    .map((g) => `${g.k}${g.n > 1 ? ` ×${g.n}` : ""}${g.t1 ? ` (${g.n > 1 && shortT(g.t0) !== shortT(g.t1) ? shortT(g.t0) + " ~ " : ""}${shortT(g.t1)})` : ""}`);
 }
 
 function recompute() {
@@ -1756,6 +1778,7 @@ function takeVisits(r) {
   if (changed) lsSet(LS_TEAMCACHE, teamState);
   lsSet(LS_TEAMVER, teamVer);
   lastSync = Date.now();
+  lsSet(LS_SYNCOK, lastSync);
   syncErr = "";
   return changed;
 }
@@ -1797,6 +1820,7 @@ async function syncTeam() {
   }
   if (again) setTimeout(syncTeam, 300);
   else if (reports.length) sendReports();
+  refreshMenu();
 }
 
 // 오류 제보 보내기 (이 기기에 저장해 둔 것을 하나씩). 붐비거나 연결이 안 되면 그대로 두고 다음 동기화 때 다시
@@ -1992,6 +2016,11 @@ async function rekeyData() {
 
 function openMenu() {
   closeSheet();
+  fillMenu();
+  $("menu").classList.add("open");
+}
+// 메뉴 안 내용 (계정 줄 · 진단). 메뉴를 연 채로 동기화가 끝나면 이것만 다시 채움
+function fillMenu() {
   $("menuLocal").style.display = TEAM_SYNC_URL ? "none" : "";
   $("menuTeam").style.display = TEAM_SYNC_URL ? "" : "none";
   const pub = dataSource === "stores.json" && (!TEAM_SYNC_URL || !!session.admin), rekey = !!(TEAM_SYNC_URL && session.admin);
@@ -2005,8 +2034,8 @@ function openMenu() {
       `<br>${pending.length || reports.length ? `전송 대기 ${[pending.length ? "방문 " + pending.length + "건" : "", reports.length ? "오류 제보 " + reports.length + "건" : ""].filter(Boolean).join(" · ")} (자동으로 보내요)` : lastSync ? "마지막 동기화 " + new Date(lastSync).toLocaleTimeString("ko-KR") : ""}`;
   }
   $("diag").textContent = diagText();
-  $("menu").classList.add("open");
 }
+function refreshMenu() { if ($("menu").classList.contains("open")) fillMenu(); }
 
 function tileCount() {
   const imgs = [...document.querySelectorAll("#map img")];
@@ -2062,8 +2091,14 @@ function diagText() {
   L.push(`데이터: ${dataSource || "-"} / 팀 공유: ${TEAM_SYNC_URL ? "켜짐" : "꺼짐"}` +
          (TEAM_SYNC_URL ? ` / ${session.name || "-"}(${session.id || "-"}) / 버전 ${teamVer} / 대기 ${pending.length}${reports.length ? " · 제보 " + reports.length : ""} / 서버 ${srvBuild || "-"} / 마지막 ${lastSync ? new Date(lastSync).toLocaleTimeString("ko-KR") : "-"}${syncErr ? " / " + syncErr : ""}` : ""));
   if (DIAG.errors.length) L.push("오류: " + DIAG.errors.slice(-3).join(" | "));
-  const sl = lsGet(LS_SYNCLOG, []);
-  if (sl.length) L.push("팀 공유 오류 기록:\n  " + sl.slice().reverse().join("\n  "));
+  if (TEAM_SYNC_URL) {
+    const ok = Math.max(lsGet(LS_SYNCOK, 0) || 0, lastSync), logs = syncLogs();
+    const open = logs.filter((x) => x.t > ok), done = logs.filter((x) => x.t <= ok);
+    const last = done.filter((x) => x.t).sort((a, b) => b.t - a.t)[0];
+    L.push(`팀 공유 상태: ${open.length ? `오류 ${open.length}건 — 아직 다시 연결 안 됨` : "정상"}${ok ? ` (마지막 동기화 ${shortT(ok)})` : ""}`);
+    if (open.length) L.push(groupLogs(open).slice(0, 5).map((t) => "  " + t).join("\n"));
+    if (done.length) L.push(`  지난 오류 ${done.length}건은 그 뒤 다시 연결돼서 해결됐어요` + (last ? ` (마지막: ${shortT(last.t)} ${logText(last)})` : ""));
+  }
   return L.join("\n");
 }
 
@@ -3460,7 +3495,7 @@ window.addEventListener("resize", () => {
 /* ---------- 새 버전 자동 적용 ----------
    휴대폰은 페이지를 잠깐(GitHub는 최대 10분) 저장해 두고 그걸 보여 줘서, index.html 을 바꿔도 새로고침만으로는 안 바뀔 때가 있어요.
    열 때·다시 볼 때마다 서버의 index.html 버전을 확인해서, 다르면 새 버전으로 다시 열어요. (index.html 을 고칠 때마다 아래 버전도 바꿈) */
-const APP_VERSION = "2026-12-02.1";
+const APP_VERSION = "2026-12-04.1";
 let updLast = 0, publishing = false;
 const appBase = () => location.pathname.replace(/[^/]*$/, "");
 async function checkUpdate(atStart) {
